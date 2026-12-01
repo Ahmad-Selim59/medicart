@@ -730,6 +730,13 @@ func main() {
 	monitorAllowIPEntry.SetText(cfg.MonitorAllowIP)
 
 	monitorStatusLabel := widget.NewLabel("Monitor: off")
+	monitorStatusLabel.Wrapping = fyne.TextWrapWord
+	monitorDestLabel := widget.NewLabel(monitor.MonitorDestinationText(cfg.MonitorUDPPort))
+	monitorDestLabel.Wrapping = fyne.TextWrapWord
+	monitorDestLabel.TextStyle = fyne.TextStyle{Bold: true}
+	settingsMonitorDestLabel := widget.NewLabel(monitorDestLabel.Text)
+	settingsMonitorDestLabel.Wrapping = fyne.TextWrapWord
+	settingsMonitorDestLabel.TextStyle = fyne.TextStyle{Bold: true}
 	liveHRLabel := widget.NewLabel("—")
 	liveSpO2Label := widget.NewLabel("—")
 	liveNIBPLabel := widget.NewLabel("—")
@@ -2590,6 +2597,7 @@ func main() {
 		widget.NewLabel("When TR8 monitor is enabled, live values update from HL7; tap a vital to save one snapshot to the server."),
 		widget.NewCard("TR8 Monitor", "Live cache from UDP HL7 stream", container.NewVBox(
 			monitorStatusLabel,
+			monitorDestLabel,
 			container.NewGridWithColumns(2,
 				container.NewVBox(widget.NewLabel("Heart rate"), liveHRLabel),
 				container.NewVBox(widget.NewLabel("SpO2"), liveSpO2Label),
@@ -2688,6 +2696,7 @@ func main() {
 		widget.NewCard("Display", "", lightModeCheck),
 		widget.NewCard("TR8 Monitor (HL7 UDP)", "ZUG patient monitor vitals stream", container.NewVBox(
 			monitorEnabledCheck,
+			settingsMonitorDestLabel,
 			widget.NewLabel("Bind host:"),
 			monitorBindEntry,
 			widget.NewLabel("UDP port:"),
@@ -2722,6 +2731,13 @@ func main() {
 		tick := time.NewTicker(time.Second)
 		defer tick.Stop()
 		for range tick.C {
+			// DHCP can hand this PC a new address at any time, so re-read it every tick.
+			destPort, _ := strconv.Atoi(strings.TrimSpace(monitorPortEntry.Text))
+			destText := monitor.MonitorDestinationText(destPort)
+			fyne.Do(func() {
+				monitorDestLabel.SetText(destText)
+				settingsMonitorDestLabel.SetText(destText)
+			})
 			if !monitorEnabledCheck.Checked {
 				fyne.Do(func() {
 					monitorStatusLabel.SetText("Monitor: off (enable in Settings)")
