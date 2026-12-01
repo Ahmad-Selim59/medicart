@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -197,6 +198,31 @@ func getAllClinics(allowedClinics []string) []Clinic {
 }
 
 
+
+func patientFolderExists(clinicName, patientName string) bool {
+	entries, err := listDirs(filepath.Join("data", clinicName))
+	if err != nil {
+		return false
+	}
+	for _, name := range entries {
+		if name == patientName {
+			return true
+		}
+	}
+	return false
+}
+
+func clinicIsAllowed(clinicID string, allowed []string) bool {
+	for _, name := range allowed {
+		if name == "" || name == "__none__" {
+			continue
+		}
+		if name == clinicID {
+			return true
+		}
+	}
+	return false
+}
 
 func buildPatient(clinicName string, patientName string) Patient {
 	dir := filepath.Join("data", clinicName, patientName)
@@ -417,26 +443,69 @@ func handlePatientRoutes(w http.ResponseWriter, r *http.Request) {
 	if preflight(w, r) {
 		return
 	}
-	path := strings.TrimPrefix(r.URL.Path, "/api/patient/")
-	if path == "" {
+	rawPath := strings.TrimPrefix(r.URL.Path, "/api/patient/")
+	if rawPath == "" {
 		http.NotFound(w, r)
 		return
+	}
+	patientName, err := url.PathUnescape(rawPath)
+	if err != nil {
+		patientName = rawPath
 	}
 	allowedStr := r.URL.Query().Get("clinics")
 	var allowed []string
 	if allowedStr != "" {
 		allowed = strings.Split(allowedStr, ",")
 	}
+	clinicFilter := r.URL.Query().Get("clinic")
 
-	// path is patientName
 	patients := getAllPatients(allowed)
+	var matches []Patient
 	for _, p := range patients {
-		if p.ID == path {
-			writeJSON(w, p)
+		if p.ID != patientName {
+			continue
+		}
+		if clinicFilter != "" && p.ClinicID != clinicFilter {
+			continue
+		}
+		matches = append(matches, p)
+	}
+
+	switch len(matches) {
+	case 0:
+		http.NotFound(w, r)
+	case 1:
+		writeJSON(w, matches[0])
+	default:
+		if clinicFilter == "" {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusConflict)
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"error":   "ambiguous_patient",
+				"message": "Multiple patients share this name; use /api/clinic/{clinicId}/patient/{patientId}",
+				"matches": matches,
+			})
 			return
 		}
+		writeJSON(w, matches[0])
 	}
-	http.NotFound(w, r)
+}
+
+func handleClinicPatient(w http.ResponseWriter, r *http.Request, clinicID, patientID string) {
+	allowedStr := r.URL.Query().Get("clinics")
+	var allowed []string
+	if allowedStr != "" {
+		allowed = strings.Split(allowedStr, ",")
+	}
+	if len(allowed) > 0 && !clinicIsAllowed(clinicID, allowed) {
+		http.NotFound(w, r)
+		return
+	}
+	if !patientFolderExists(clinicID, patientID) {
+		http.NotFound(w, r)
+		return
+	}
+	writeJSON(w, buildPatient(clinicID, patientID))
 }
 
 func handleClinicRoutes(w http.ResponseWriter, r *http.Request) {
@@ -489,7 +558,19 @@ func handleClinicRoutes(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, result)
 	case "patient":
-		if len(parts) >= 4 && parts[3] == "data" {
+		if len(parts) == 3 {
+			if preflight(w, r) {
+				return
+			}
+			patientID := parts[2]
+			if decoded, err := url.PathUnescape(patientID); err == nil {
+				patientID = decoded
+			}
+			if decoded, err := url.PathUnescape(clinicID); err == nil {
+				clinicID = decoded
+			}
+			handleClinicPatient(w, r, clinicID, patientID)
+		} else if len(parts) >= 4 && parts[3] == "data" {
 			patientID := parts[2]
 			handlePatientData(w, r, clinicID, patientID)
 		} else if len(parts) >= 4 && parts[3] == "camera" {
